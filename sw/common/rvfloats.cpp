@@ -631,6 +631,23 @@ uint32_t rv_ftotf32_s(uint32_t a, uint32_t frm, uint32_t* fflags) {
   return tf32.v;
 }
 
+uint8_t rv_quantize_mxfp8(const float* in, uint8_t* out, uint32_t block_size) {
+  float max_val = fabsf(in[0]);
+  for (uint32_t i = 1; i < block_size; i++) {
+    float abs_val = fabsf(in[i]);
+    if (abs_val > max_val) {
+      max_val = abs_val;
+    }
+  }
+  uint8_t scale = (uint8_t)cvt_f32_to_custom(max_val, 8, 0, 0, NULL);
+  float scale_f = cvt_custom_to_f32((uint32_t)scale, 8, 0, 0, NULL);
+  for (uint32_t i = 0; i < block_size; i++) {
+    float scaled = in[i] / scale_f;
+    out[i] = (uint8_t)cvt_f32_to_custom(scaled, 4, 3, 0, NULL);
+  }
+  return scale;
+}
+
 uint32_t rv_mxfp8tof_s(uint8_t a, uint8_t sf, uint32_t frm, uint32_t* fflags) {
   rv_init(frm);
   mxfloat8_t mxfp8;
@@ -669,6 +686,81 @@ uint8_t rv_ftomxbf8_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags) {
   return mxbf8.v;
 }
 
+static inline float apply_e8m0_scale(float base, uint8_t sf) {
+  int32_t scale_exp = (int32_t)sf - 127;
+  return base * std::ldexp(1.0f, scale_exp);
+}
+
+static inline float uint32_to_float(uint32_t u) {
+  float f; std::memcpy(&f, &u, 4); return f;
+}
+
+static inline uint32_t float_to_uint32(float f) {
+  uint32_t u; std::memcpy(&u, &f, 4); return u;
+}
+
+uint32_t rv_mxfp6e3m2tof_s(uint8_t a, uint8_t sf, uint32_t frm, uint32_t* fflags) {
+  rv_init(frm);
+  uint32_t ff = 0;
+  float base = cvt_custom_to_f32(a & 0x3fu, 3, 2, frm, &ff);
+  if (fflags) { *fflags = ff; }
+  return float_to_uint32(apply_e8m0_scale(base, sf));
+}
+
+uint8_t rv_ftomxfp6e3m2_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags) {
+  rv_init(frm);
+  float scaled = uint32_to_float(a) / std::ldexp(1.0f, (int32_t)sf - 127);
+  uint32_t ff = 0;
+  uint8_t out = (uint8_t)(cvt_f32_to_custom(scaled, 3, 2, frm, &ff) & 0x3fu);
+  if (fflags) { *fflags = ff; }
+  return out;
+}
+
+uint8_t rv_quantize_mxfp6e3m2(const float* in, uint8_t* out, uint32_t block_size) {
+  float max_val = fabsf(in[0]);
+  for (uint32_t i = 1; i < block_size; i++) {
+    float a = fabsf(in[i]);
+    if (a > max_val) max_val = a;
+  }
+  uint8_t scale = (uint8_t)cvt_f32_to_custom(max_val, 8, 0, 0, NULL);
+  float scale_f = cvt_custom_to_f32((uint32_t)scale, 8, 0, 0, NULL);
+  for (uint32_t i = 0; i < block_size; i++) {
+    out[i] = (uint8_t)(cvt_f32_to_custom(in[i] / scale_f, 3, 2, 0, NULL) & 0x3fu);
+  }
+  return scale;
+}
+
+uint32_t rv_mxfp6e2m3tof_s(uint8_t a, uint8_t sf, uint32_t frm, uint32_t* fflags) {
+  rv_init(frm);
+  uint32_t ff = 0;
+  float base = cvt_custom_to_f32(a & 0x3fu, 2, 3, frm, &ff);
+  if (fflags) { *fflags = ff; }
+  return float_to_uint32(apply_e8m0_scale(base, sf));
+}
+
+uint8_t rv_ftomxfp6e2m3_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags) {
+  rv_init(frm);
+  float scaled = uint32_to_float(a) / std::ldexp(1.0f, (int32_t)sf - 127);
+  uint32_t ff = 0;
+  uint8_t out = (uint8_t)(cvt_f32_to_custom(scaled, 2, 3, frm, &ff) & 0x3fu);
+  if (fflags) { *fflags = ff; }
+  return out;
+}
+
+uint8_t rv_quantize_mxfp6e2m3(const float* in, uint8_t* out, uint32_t block_size) {
+  float max_val = fabsf(in[0]);
+  for (uint32_t i = 1; i < block_size; i++) {
+    float a = fabsf(in[i]);
+    if (a > max_val) max_val = a;
+  }
+  uint8_t scale = (uint8_t)cvt_f32_to_custom(max_val, 8, 0, 0, NULL);
+  float scale_f = cvt_custom_to_f32((uint32_t)scale, 8, 0, 0, NULL);
+  for (uint32_t i = 0; i < block_size; i++) {
+    out[i] = (uint8_t)(cvt_f32_to_custom(in[i] / scale_f, 2, 3, 0, NULL) & 0x3fu);
+  }
+  return scale;
+}
+
 uint8_t rv_ftomxint8_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags) {
   rv_init(frm);
   union {
@@ -703,6 +795,20 @@ uint8_t rv_ftomxfp4_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags) {
   return mxfp4.v;
 }
 
+uint8_t rv_quantize_mxfp4(const float* in, uint8_t* out, uint32_t block_size) {
+  float max_val = fabsf(in[0]);
+  for (uint32_t i = 1; i < block_size; i++) {
+    float a = fabsf(in[i]);
+    if (a > max_val) max_val = a;
+  }
+  uint8_t scale = (uint8_t)cvt_f32_to_custom(max_val, 8, 0, 0, NULL);
+  float scale_f = cvt_custom_to_f32((uint32_t)scale, 8, 0, 0, NULL);
+  for (uint32_t i = 0; i < block_size; i++) {
+    out[i] = (uint8_t)(cvt_f32_to_custom(in[i] / scale_f, 2, 1, 0, NULL) & 0x0fu);
+  }
+  return scale;
+}
+
 uint32_t rv_nvfp4tof_s(uint8_t a, uint8_t sf, uint32_t frm, uint32_t* fflags) {
   rv_init(frm);
   nvfloat4_t nvfp4;
@@ -722,6 +828,22 @@ uint8_t rv_ftonvfp4_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags) {
   nvfloat4_t nvfp4 = f32_to_nvfp4(f32, scale_factor);
   if (fflags) { *fflags = softfloat_exceptionFlags; }
   return nvfp4.v;
+}
+
+uint8_t rv_quantize_nvfp4(const float* in, uint8_t* out, uint32_t block_size) {
+  float max_val = fabsf(in[0]);
+  for (uint32_t i = 1; i < block_size; i++) {
+    float a = fabsf(in[i]);
+    if (a > max_val) max_val = a;
+  }
+  // Scale is E4M3 (bias=7), not E8M0 like MX formats
+  uint8_t scale = (uint8_t)cvt_f32_to_custom(max_val, 4, 3, 0, NULL);
+  float scale_f = cvt_custom_to_f32((uint32_t)scale, 4, 3, 0, NULL);
+  if (scale_f == 0.0f) scale_f = 1.0f;
+  for (uint32_t i = 0; i < block_size; i++) {
+    out[i] = (uint8_t)(cvt_f32_to_custom(in[i] / scale_f, 2, 1, 0, NULL) & 0x0fu);
+  }
+  return scale;
 }
 
 uint32_t rv_e2m1tof_s(uint8_t a, uint32_t frm, uint32_t* fflags) {

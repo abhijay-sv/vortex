@@ -114,20 +114,33 @@ uint32_t rv_ftotf32_s(uint32_t a, uint32_t frm, uint32_t* fflags);
 // mxfp8 <--> fp32 conversions
 uint32_t rv_mxfp8tof_s(uint8_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
 uint8_t rv_ftomxfp8_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
+uint8_t rv_quantize_mxfp8(const float* in, uint8_t* out, uint32_t block_size);
 
 // mxbf8 <--> fp32 conversions
 uint32_t rv_mxbf8tof_s(uint8_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
 uint8_t rv_ftomxbf8_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
 
+// mxfp6_e3m2 <--> fp32 conversions
+uint32_t rv_mxfp6e3m2tof_s(uint8_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
+uint8_t rv_ftomxfp6e3m2_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
+uint8_t rv_quantize_mxfp6e3m2(const float* in, uint8_t* out, uint32_t block_size);
+
+// mxfp6_e2m3 <--> fp32 conversions
+uint32_t rv_mxfp6e2m3tof_s(uint8_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
+uint8_t rv_ftomxfp6e2m3_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
+uint8_t rv_quantize_mxfp6e2m3(const float* in, uint8_t* out, uint32_t block_size);
+
 // mxfp4 <--> fp32 conversions
 uint32_t rv_mxfp4tof_s(uint8_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
 uint8_t rv_ftomxfp4_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
+uint8_t rv_quantize_mxfp4(const float* in, uint8_t* out, uint32_t block_size);
 
 // nvfp4 <--> fp32 conversions
 uint32_t rv_nvfp4tof_s(uint8_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
 uint8_t rv_ftonvfp4_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
+uint8_t rv_quantize_nvfp4(const float* in, uint8_t* out, uint32_t block_size);
 
-// mxint8 conversion (to quantized INT8 representation)
+// mxint8 conversion
 uint8_t rv_ftomxint8_s(uint32_t a, uint8_t sf, uint32_t frm, uint32_t* fflags);
 
 // e2m1 <--> fp32 conversions
