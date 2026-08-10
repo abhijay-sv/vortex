@@ -63,6 +63,34 @@ tests:
   app: sgemm_tcu_mx
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DITYPE=mxbf8 -DOTYPE=fp32
   args: "-k64"
+- id: sgemm_tcu_mxfp6-simx-nt4
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm_tcu_mxfp6
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE
+  args: "-k32"
+- id: sgemm_tcu_mxfp6-simx-nt8
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm_tcu_mxfp6
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE
+  args: "-k32"
+- id: sgemm_tcu_mxfp6-simx-nt16
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm_tcu_mxfp6
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE
+  args: "-k32"
+- id: sgemm_tcu_mxfp6-simx-nt32
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm_tcu_mxfp6
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE
+  args: "-k64"
 - id: sgemm_tcu_mx-simx-mxfp4-nt4
   via: blackbox
   drivers:

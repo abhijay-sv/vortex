@@ -959,6 +959,7 @@ private:
     case vt::uint8::id:
     case vt::mxfp8::id:
     case vt::mxbf8::id:
+    case vt::mxfp6::id:
     case vt::mxint8::id:
       return 8;
     case vt::int4::id:
@@ -1027,6 +1028,9 @@ private:
           } else if (fmt_s == vt::mxbf8::id) {
             xa = rv_mxbf8tof_s((a_row[z].u32 >> (8 * e)) & 0xff, scale_a(elem_k), 0, nullptr);
             xb = rv_mxbf8tof_s((b_col[z].u32 >> (8 * e)) & 0xff, scale_b(elem_k), 0, nullptr);
+          } else if (fmt_s == vt::mxfp6::id) {
+            xa = rv_mxfp6e3m2tof_s((a_row[z].u32 >> (8 * e)) & 0xff, scale_a(elem_k), 0, nullptr);
+            xb = rv_mxfp6e3m2tof_s((b_col[z].u32 >> (8 * e)) & 0xff, scale_b(elem_k), 0, nullptr);
           } else if (fmt_s == vt::mxfp4::id) {
             xa = rv_mxfp4tof_s((a_row[z].u32 >> (4 * e)) & 0xf, scale_a(elem_k), 0, nullptr);
             xb = rv_mxfp4tof_s((b_col[z].u32 >> (4 * e)) & 0xf, scale_b(elem_k), 0, nullptr);
