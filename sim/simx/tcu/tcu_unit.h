@@ -56,12 +56,22 @@ public:
 		uint64_t tbuf_stalls = 0;      // cycles stalled on TcuTbufA/TcuSharedB readiness
 		uint64_t tbuf_cache_hits = 0;  // WGMMA entries with all lines already resident (cross-WGMMA reuse)
 		uint64_t lmem_reads = 0;       // sum of TcuTbufA + TcuSharedB LmemReqs issued
+		uint64_t uops = 0;             // MMA uops issued into the TCU pipe (all blocks)
+		uint64_t busy_cycles = 0;      // cycles with at least one block issuing an MMA uop
+		uint64_t brick_ops = 0;        // VPTCU: useful 4x4 brick multiplies (all PEs)
+		uint64_t brick_slots = 0;      // VPTCU: brick slots available over issued passes (all PEs)
+		uint64_t vptcu_stalls = 0;     // VPTCU: block-cycles a uop waited for the brick array
 
 		PerfStats& operator+=(const PerfStats& rhs) {
 			this->latency          += rhs.latency;
 			this->tbuf_stalls      += rhs.tbuf_stalls;
 			this->tbuf_cache_hits  += rhs.tbuf_cache_hits;
 			this->lmem_reads       += rhs.lmem_reads;
+			this->uops             += rhs.uops;
+			this->busy_cycles      += rhs.busy_cycles;
+			this->brick_ops        += rhs.brick_ops;
+			this->brick_slots      += rhs.brick_slots;
+			this->vptcu_stalls     += rhs.vptcu_stalls;
 			return *this;
 		}
 	};

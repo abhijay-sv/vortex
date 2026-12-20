@@ -68,6 +68,8 @@ ifneq ($(filter -DVX_CFG_EXT_TCU_ENABLE, $(XCONFIGS)),)
 	CXXFLAGS += -I$(SRC_DIR)/tcu
 	SRCS += $(SRC_DIR)/tcu/tcu_unit.cpp
 	SRCS += $(SRC_DIR)/tcu/tcu_tbuf.cpp
+	# VPTCU datapath model; used by tcu_unit.cpp when built with -DVX_CFG_TCU_VPTCU_ENABLE
+	SRCS += $(SRC_DIR)/tcu/vptcu/vptcu_model.cpp
 endif
 
 # Add VM sources

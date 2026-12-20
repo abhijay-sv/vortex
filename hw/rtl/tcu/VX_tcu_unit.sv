@@ -141,6 +141,10 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // WGMMA feature (orchestrator): VX_tcu_tbuf + VX_tcu_lockstep + perf.
     // -----------------------------------------------------------------------
 
+`ifdef PERF_ENABLE
+    tcu_perf_t wgmma_perf;
+`endif
+
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
     wire [BLOCK_SIZE-1:0]                                          exec_valid_w;
     wire [BLOCK_SIZE-1:0]                                          exec_ready_w;
@@ -162,7 +166,7 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .clk            (clk),
         .reset          (reset),
     `ifdef PERF_ENABLE
-        .tcu_perf       (tcu_perf),
+        .tcu_perf       (wgmma_perf),
     `endif
         .exec_valid     (exec_valid_w),
         .exec_ready     (exec_ready_w),
@@ -176,14 +180,46 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `else // !VX_CFG_TCU_WGMMA_ENABLE
 
 `ifdef PERF_ENABLE
-    assign tcu_perf.tbuf_stalls     = '0;
-    assign tcu_perf.tbuf_cache_hits = '0;
-    assign tcu_perf.lmem_reads      = '0;
-    assign tcu_perf.wgmma_instrs    = '0;
-    assign tcu_perf.wgmma_stalls    = '0;
+    assign wgmma_perf = '0;
 `endif
 
 `endif // VX_CFG_TCU_WGMMA_ENABLE
+
+    // -----------------------------------------------------------------------
+    // Utilization counters: one MMA uop per block per cycle is peak throughput.
+    // -----------------------------------------------------------------------
+`ifdef PERF_ENABLE
+    wire [BLOCK_SIZE-1:0] core_fire_w;
+    for (genvar bi = 0; bi < BLOCK_SIZE; ++bi) begin : g_util_perf
+        assign core_fire_w[bi] = core_execute_if[bi].valid && core_execute_if[bi].ready;
+    end
+
+    wire [`CLOG2(BLOCK_SIZE+1)-1:0] core_fire_cnt;
+    `POP_COUNT(core_fire_cnt, core_fire_w);
+
+    reg [PERF_CTR_BITS-1:0] uops_ctr_r;
+    reg [PERF_CTR_BITS-1:0] busy_ctr_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            uops_ctr_r <= '0;
+            busy_ctr_r <= '0;
+        end else begin
+            uops_ctr_r <= uops_ctr_r + PERF_CTR_BITS'(core_fire_cnt);
+            if (|core_fire_w) begin
+                busy_ctr_r <= busy_ctr_r + PERF_CTR_BITS'(1);
+            end
+        end
+    end
+
+    `UNUSED_VAR ({wgmma_perf.uops, wgmma_perf.busy_cycles})
+    assign tcu_perf.uops            = uops_ctr_r;
+    assign tcu_perf.busy_cycles     = busy_ctr_r;
+    assign tcu_perf.lmem_reads      = wgmma_perf.lmem_reads;
+    assign tcu_perf.tbuf_cache_hits = wgmma_perf.tbuf_cache_hits;
+    assign tcu_perf.wgmma_stalls    = wgmma_perf.wgmma_stalls;
+    assign tcu_perf.wgmma_instrs    = wgmma_perf.wgmma_instrs;
+    assign tcu_perf.tbuf_stalls     = wgmma_perf.tbuf_stalls;
+`endif
 
     // -----------------------------------------------------------------------
     // VX_tcu_agu — warp-level AGU for TCU_LD instructions.

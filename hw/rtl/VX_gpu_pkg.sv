@@ -1042,6 +1042,8 @@ package VX_gpu_pkg;
 
 `ifdef VX_CFG_EXT_TCU_ENABLE
     typedef struct packed {
+        logic [PERF_CTR_BITS-1:0] uops;              // MMA uops accepted by TCU cores (all blocks)
+        logic [PERF_CTR_BITS-1:0] busy_cycles;       // cycles: any TCU block accepted an MMA uop
         logic [PERF_CTR_BITS-1:0] lmem_reads;        // LMEM read transactions issued by tile buffer
         logic [PERF_CTR_BITS-1:0] tbuf_cache_hits;   // B tile reuse hits from tile buffer cache
         logic [PERF_CTR_BITS-1:0] wgmma_stalls;      // cycles: WGMMA valid but stalled (tbuf or mdata)

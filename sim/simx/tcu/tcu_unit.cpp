@@ -26,6 +26,9 @@
 #include <cmath>
 #include <limits>
 #include <type_traits>
+#ifdef VX_CFG_TCU_VPTCU_ENABLE
+#include "vptcu/vptcu.h"
+#endif
 
 using namespace vortex;
 
@@ -333,6 +336,88 @@ static inline uint32_t meta_row_width(uint32_t elem_bits) {
   return cfg::tcK * 2 * (32 / elem_bits);
 }
 
+#ifdef VX_CFG_TCU_VPTCU_ENABLE
+///////////////////////////////////////////////////////////////////////////////
+// VPTCU datapath (NibbleLattice bricks + exponent-factored edges + ExactWindow).
+// Replaces the per-format FEDP banks: every MMA uop is one VPTCU step on the
+// tcM x tcN PE grid, taking `passes` cycles of the brick array.
+
+#ifndef VX_CFG_TCU_VPTCU_NB
+#define VX_CFG_TCU_VPTCU_NB 64   // 4x4 bricks per PE
+#endif
+#ifndef VX_CFG_TCU_VPTCU_W
+#define VX_CFG_TCU_VPTCU_W 48    // accumulator window width
+#endif
+
+static const vptcu::Config& vptcu_cfg() {
+  static const vptcu::Config c = [] {
+    vptcu::Config x;
+    x.M    = cfg::tcM;
+    x.N    = cfg::tcN;
+    x.TC_K = cfg::tcK;
+    x.NB   = VX_CFG_TCU_VPTCU_NB;
+    x.W    = VX_CFG_TCU_VPTCU_W;
+    return x;
+  }();
+  return c;
+}
+
+// Vortex format id -> VPTCU format id; -1 if VPTCU does not implement it.
+static int vptcu_fmt_id(uint32_t fmt) {
+  switch (fmt) {
+  case vt::fp32::id:  return 0;
+  case vt::tf32::id:  return 1;
+  case vt::fp16::id:  return 2;
+  case vt::bf16::id:  return 3;
+  case vt::fp8::id:   return 4;   // E4M3
+  case vt::bf8::id:   return 5;   // E5M2
+  case vt::mxfp8::id: return 8;
+  case vt::mxbf8::id: return 9;
+  case vt::mxfp4::id: return 10;
+  case vt::mxfp6::id: return 14;  // Vortex mxfp6 is E3M2, i.e. VPTCU mxbf6
+  case vt::int8::id:  return 17;
+  case vt::uint8::id: return 18;
+  case vt::int4::id:  return 19;
+  case vt::uint4::id: return 20;
+  default:            return -1;  // nvfp4 (E4M3 scale), mxint8: legacy FEDP
+  }
+}
+
+// Narrow float accumulators: VPTCU accumulates and rounds in fp32, then the
+// result is rounded once more to the output format.
+static bool vptcu_narrow_out(uint32_t fmt_d) {
+  switch (fmt_d) {
+  case vt::fp16::id: case vt::bf16::id: case vt::fp8::id:
+  case vt::bf8::id:  case vt::tf32::id:
+    return true;
+  default:
+    return false;
+  }
+}
+
+static uint32_t vptcu_c_to_f32(uint32_t fmt_d, uint32_t c) {
+  switch (fmt_d) {
+  case vt::fp16::id: return rv_htof_s(uint16_t(c), 0, nullptr);
+  case vt::bf16::id: return rv_btof_s(uint16_t(c), 0, nullptr);
+  case vt::fp8::id:  return rv_e4m3tof_s(uint8_t(c), 0, nullptr);
+  case vt::bf8::id:  return rv_e5m2tof_s(uint8_t(c), 0, nullptr);
+  case vt::tf32::id: return rv_tf32tof_s(c, 0, nullptr);
+  default:           return c;
+  }
+}
+
+static uint32_t vptcu_f32_to_d(uint32_t fmt_d, uint32_t d) {
+  switch (fmt_d) {
+  case vt::fp16::id: return rv_ftoh_s(d, 0, nullptr);
+  case vt::bf16::id: return rv_ftob_s(d, 0, nullptr);
+  case vt::fp8::id:  return rv_ftoe4m3_s(d, 0, nullptr);
+  case vt::bf8::id:  return rv_ftoe5m2_s(d, 0, nullptr);
+  case vt::tf32::id: return rv_ftotf32_s(d, 0, nullptr);
+  default:           return d;
+  }
+}
+#endif // VX_CFG_TCU_VPTCU_ENABLE
+
 class TcuUnit::Impl {
 public:
 
@@ -378,6 +463,9 @@ public:
     cta_owner_a_.fill(-1);
     cta_owner_b_ = -1;
     cur_block_ = 0;
+  #ifdef VX_CFG_TCU_VPTCU_ENABLE
+    vptcu_free_at_.fill(0);
+  #endif
   }
 
   void tick() {
@@ -470,6 +558,7 @@ public:
     }
   #endif
 
+    bool any_issued = false;
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
       auto& input = simobject_->Inputs.at(b);
       if (input.empty())
@@ -482,6 +571,26 @@ public:
       if (tcu_is_wgmma(tcu_type) &&
           !(wgmma_planned_warps_.at(b) & (uint64_t(1) << trace->wid)))
         continue;
+    #endif
+
+    #ifdef VX_CFG_TCU_VPTCU_ENABLE
+      // VPTCU: an MMA uop holds this block's brick array for `passes` cycles,
+      // so the next uop can enter only once those passes are done.
+      uint32_t vp_passes = 0, vp_brick_ops = 0;
+      if (tcu_type == TcuType::WMMA || tcu_type == TcuType::WMMA_SP ||
+          tcu_type == TcuType::WGMMA || tcu_type == TcuType::WGMMA_SP) {
+        auto args = std::get<IntrTcuArgs>(trace->instr_ptr->get_args());
+        bool allow_mx = (tcu_type == TcuType::WMMA || tcu_type == TcuType::WMMA_SP);
+        if (vptcu_supported(args.fmt_s, args.fmt_d, tcu_is_sparse(tcu_type), allow_mx)) {
+          auto s = vptcu_step_info(args.fmt_s);
+          vp_passes    = s.passes;
+          vp_brick_ops = s.brick_ops;
+        }
+      }
+      if (vp_passes != 0 && SimPlatform::instance().cycles() < vptcu_free_at_.at(b)) {
+        ++perf_stats_.vptcu_stalls;
+        continue;
+      }
     #endif
 
       // Execute once per trace; results persist across backpressure retries
@@ -562,8 +671,28 @@ public:
       default:
         std::abort();
       }
+    #ifdef VX_CFG_TCU_VPTCU_ENABLE
+      if (vp_passes != 0) {
+        delay = 1 + vp_passes + 1;  // edge latch + brick passes + final merge/round
+      }
+    #endif
       if (simobject_->Outputs.at(b).try_send(trace, 2 + delay)) {
         exec_done_.at(b) = false;
+      #ifdef VX_CFG_TCU_VPTCU_ENABLE
+        if (vp_passes != 0) {
+          vptcu_free_at_.at(b) = SimPlatform::instance().cycles() + vp_passes;
+          constexpr uint64_t num_pes = cfg::tcM * cfg::tcN;
+          perf_stats_.brick_ops   += uint64_t(vp_brick_ops) * num_pes;
+          perf_stats_.brick_slots += uint64_t(vp_passes) * VX_CFG_TCU_VPTCU_NB * num_pes;
+        }
+      #endif
+      #ifdef VX_CFG_TCU_META_ENABLE
+        if (tcu_type != TcuType::TCU_LD)
+      #endif
+        {
+          ++perf_stats_.uops;
+          any_issued = true;
+        }
       #ifdef VX_CFG_TCU_WGMMA_ENABLE
         // Clear this warp's plan bit on its last uop so the next WGMMA
         // re-decodes descriptors. Block stays in_wgmma_ until all warps drain.
@@ -579,6 +708,9 @@ public:
         DT(3, simobject_->name() << " execute: op=" << tcu_type << ", " << *trace);
         input.pop();
       }
+    }
+    if (any_issued) {
+      ++perf_stats_.busy_cycles;
     }
   }
 
@@ -1065,6 +1197,114 @@ private:
 #endif
   }
 
+#ifdef VX_CFG_TCU_VPTCU_ENABLE
+public:
+  // Does the VPTCU datapath execute this uop? Anything else stays on the legacy FEDP path.
+  static bool vptcu_supported(uint32_t fmt_s, uint32_t fmt_d, bool is_sparse, bool allow_mx) {
+    int id = vptcu_fmt_id(fmt_s);
+    if (id < 0)
+      return false;
+    auto f = vptcu::get_fmt(id, vptcu_cfg());
+    if (f.mx) {
+    #ifdef VX_CFG_TCU_MX_ENABLE
+      if (!allow_mx || is_sparse || fmt_d != vt::fp32::id)
+        return false;
+      // VPTCU edges take one E8M0 scale per row/column per step, so the
+      // step's K elements must fall inside a single scale block.
+      uint32_t step_elems = cfg::tcK * (32 / f.cw);
+      return (vt::mx_scale_block_size(fmt_s) % step_elems) == 0;
+    #else
+      __unused(is_sparse, allow_mx);
+      return false;
+    #endif
+    }
+    if (f.is_int)
+      return fmt_d == vt::int32::id;
+    return fmt_d == vt::fp32::id || vptcu_narrow_out(fmt_d);
+  }
+
+  struct vptcu_step_t {
+    uint32_t K;          // elements per PE per step
+    uint32_t passes;     // brick-array passes (= initiation interval)
+    uint32_t brick_ops;  // useful brick multiplies per PE
+  };
+  static vptcu_step_t vptcu_step_info(uint32_t fmt_s) {
+    const auto& vc = vptcu_cfg();
+    auto f = vptcu::get_fmt(vptcu_fmt_id(fmt_s), vc);
+    int K = vptcu::step_k(vc, f, f);
+    return {uint32_t(K), uint32_t(vptcu::num_passes(vc, K, f.nd, f.nd)),
+            uint32_t(K * f.nd * f.nd)};
+  }
+
+private:
+  // One VPTCU step per tile row. Each PE (i,j) depends only on A row i, B column (i,j) and C,
+  // so a 1 x tcN step per row matches the full-grid result bit for bit, and also covers sparse
+  // uops, where the gathered B column differs per row.
+  void vptcu_tile(uint32_t wid, uint32_t step_m, uint32_t step_n, uint32_t step_k,
+                  uint32_t fmt_s, uint32_t fmt_d,
+                  const reg_data_t* a_tile, const reg_data_t* b_tile,
+                  const std::vector<reg_data_t>& rs3_data,
+                  std::vector<reg_data_t>& rd_data) {
+    const auto& vc = vptcu_cfg();
+    int id = vptcu_fmt_id(fmt_s);
+    auto f = vptcu::get_fmt(id, vc);
+    uint32_t per_word = 32 / f.cw;
+    uint32_t emask = (f.cw >= 32) ? ~0u : ((1u << f.cw) - 1);
+    bool narrow = vptcu_narrow_out(fmt_d);
+
+    auto unpack = [&](const reg_data_t* words, std::vector<uint32_t>& out) {
+      out.resize(cfg::tcK * per_word);
+      for (uint32_t z = 0; z < cfg::tcK; ++z) {
+        for (uint32_t e = 0; e < per_word; ++e) {
+          out[z * per_word + e] = (f.cw >= 32) ? words[z].u32 : ((words[z].u32 >> (f.cw * e)) & emask);
+        }
+      }
+    };
+
+  #ifndef VX_CFG_TCU_MX_ENABLE
+    __unused(wid, step_m, step_n, step_k);
+  #endif
+
+    for (uint32_t i = 0; i < cfg::tcM; ++i) {
+      vptcu::StepIn in;
+      in.fa = in.fb = id;
+      in.A.resize(1);
+      unpack(&a_tile[i * cfg::tcK], in.A[0]);
+      in.B.resize(cfg::tcN);
+      in.C.assign(1, std::vector<uint32_t>(cfg::tcN, 0));
+      for (uint32_t j = 0; j < cfg::tcN; ++j) {
+        unpack(&b_tile[(i * cfg::tcN + j) * cfg::tcK], in.B[j]);
+        uint32_t c = rs3_data.at(i * cfg::tcN + j).u32;
+        in.C[0][j] = narrow ? vptcu_c_to_f32(fmt_d, c) : c;
+      }
+      in.sa.assign(1, 127);
+      in.sb.assign(cfg::tcN, 127);
+    #ifdef VX_CFG_TCU_MX_ENABLE
+      if (f.mx) {
+        uint32_t scale_blocks_k = mx_tile_scale_blocks(fmt_s);
+        uint32_t blk = (step_k * cfg::tcK * per_word) / vt::mx_scale_block_size(fmt_s);
+        in.sa[0] = meta_byte(mx_meta_a_.at(wid), (step_m * cfg::tcM + i) * scale_blocks_k + blk);
+        for (uint32_t j = 0; j < cfg::tcN; ++j) {
+          in.sb[j] = meta_byte(mx_meta_b_.at(wid), (step_n * cfg::tcN + j) * scale_blocks_k + blk);
+        }
+      }
+    #endif
+      auto out = vptcu::run_step(vc, in);
+      for (uint32_t j = 0; j < cfg::tcN; ++j) {
+        uint32_t d_val = out.D[0][j];
+        if (narrow)
+          d_val = vptcu_f32_to_d(fmt_d, d_val);
+        rd_data.at(i * cfg::tcN + j).u64 = nan_box(d_val);
+        DTH(3, simobject_->name() << " VPTCU"
+            << ": wid=" << wid << ", i=" << i << ", j=" << j
+            << ", m=" << step_m << ", n=" << step_n << ", k=" << step_k
+            << ", passes=" << out.passes << std::hex
+            << ", c=0x" << in.C[0][j] << ", d=0x" << d_val << std::dec << std::endl);
+      }
+    }
+  }
+#endif // VX_CFG_TCU_VPTCU_ENABLE
+
   // Gather one 32-bit operand word from a TCU line cache.
   // `read_line` is supplied by the caller and routes to the right per-role
   // buffer inside TcuTbuf (A → read_a, B → read_b). For sub-32-bit formats,
@@ -1179,6 +1419,12 @@ private:
       std::cout << "Error: MX formats are supported only by WMMA." << std::endl;
       std::abort();
     }
+  #ifdef VX_CFG_TCU_VPTCU_ENABLE
+    if (vptcu_supported(fmt_s, fmt_d, is_sparse, allow_mx)) {
+      vptcu_tile(wid, step_m, step_n, step_k, fmt_s, fmt_d, a_tile, b_tile, rs3_data, rd_data);
+      return;
+    }
+  #endif
     PFN_FEDP fedp = vt::mx_scale_format(fmt_s) ? nullptr : select_FEDP(fmt_s, fmt_d);
 
     for (uint32_t i = 0; i < cfg::tcM; ++i) {
@@ -1226,6 +1472,10 @@ private:
   uint32_t cur_xtile_n_ = 8;
   // CTA owner per block's A buffer and the shared B buffer (-1 = unowned).
   std::array<int32_t, VX_CFG_NUM_TCU_BLOCKS> cta_owner_a_{};
+#ifdef VX_CFG_TCU_VPTCU_ENABLE
+  // Per-block cycle at which the brick array can accept the next uop.
+  std::array<uint64_t, VX_CFG_NUM_TCU_BLOCKS> vptcu_free_at_{};
+#endif
   int32_t cta_owner_b_ = -1;
 };
 

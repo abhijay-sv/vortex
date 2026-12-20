@@ -597,6 +597,16 @@ VX_CSR_MPM_TCU_TBUF_CACHE_HITS= 0xB04  # B tile reuse hits from tile buffer cach
 VX_CSR_MPM_TCU_TBUF_CACHE_HITS_H = 0xB84
 VX_CSR_MPM_TCU_LMEM_READS     = 0xB05  # tile buffer local memory reads
 VX_CSR_MPM_TCU_LMEM_READS_H   = 0xB85
+VX_CSR_MPM_TCU_UOPS           = 0xB06  # MMA uops accepted by TCU cores (summed across blocks)
+VX_CSR_MPM_TCU_UOPS_H         = 0xB86
+VX_CSR_MPM_TCU_BUSY           = 0xB07  # cycles: at least one TCU block accepted an MMA uop
+VX_CSR_MPM_TCU_BUSY_H         = 0xB87
+VX_CSR_MPM_TCU_BRICK_OPS      = 0xB08  # VPTCU: useful 4x4 brick multiplies (all PEs)
+VX_CSR_MPM_TCU_BRICK_OPS_H    = 0xB88
+VX_CSR_MPM_TCU_BRICK_SLOTS    = 0xB09  # VPTCU: brick slots over issued passes (all PEs)
+VX_CSR_MPM_TCU_BRICK_SLOTS_H  = 0xB89
+VX_CSR_MPM_TCU_VPTCU_STALLS   = 0xB0A  # VPTCU: block-cycles a uop waited for the brick array
+VX_CSR_MPM_TCU_VPTCU_STALLS_H = 0xB8A
 
 [csr_mpm_tex]
 # PERF: texture unit (per-core; summed across blocks)

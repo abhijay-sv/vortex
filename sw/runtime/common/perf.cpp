@@ -636,22 +636,50 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
       perf_print(stream, "TCU not supported");
       break;
     }
+    // Peak = one MMA uop per TCU block (== issue_width) per cycle.
     uint64_t tot_tbuf_stalls = 0, tot_tbuf_cache_hits = 0, tot_lmem_reads = 0;
+    uint64_t tot_uops = 0, tot_busy = 0, tot_cycles = 0;
+    uint64_t tot_brick_ops = 0, tot_brick_slots = 0, tot_vptcu_stalls = 0;
     for (uint32_t core_id = 0; core_id < num_cores; ++core_id) {
       uint64_t tbuf_stalls = 0, tbuf_cache_hits = 0, lmem_reads = 0;
+      uint64_t uops = 0, busy = 0, cycles = 0;
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_STALLS, core_id, &tbuf_stalls),  { return err; });
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TBUF_CACHE_HITS,  core_id, &tbuf_cache_hits), { return err; });
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_LMEM_READS,    core_id, &lmem_reads),   { return err; });
+      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_UOPS,          core_id, &uops),         { return err; });
+      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_BUSY,          core_id, &busy),         { return err; });
+      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MCYCLE,                core_id, &cycles),       { return err; });
+      uint64_t brick_ops = 0, brick_slots = 0, vptcu_stalls = 0;
+      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_BRICK_OPS,     core_id, &brick_ops),    { return err; });
+      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_BRICK_SLOTS,   core_id, &brick_slots),  { return err; });
+      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_VPTCU_STALLS,  core_id, &vptcu_stalls), { return err; });
+      tot_brick_ops    += brick_ops;
+      tot_brick_slots  += brick_slots;
+      tot_vptcu_stalls += vptcu_stalls;
+      double util = 100.0 * safe_div((double)uops, (double)(cycles * issue_width));
+      double busy_pct = 100.0 * safe_div((double)busy, (double)cycles);
       perf_print_core(stream, core_id,
-        "tcu: tbuf_stalls=%" PRIu64 ", tbuf_cache_hits=%" PRIu64 ", lmem_reads=%" PRIu64,
-        tbuf_stalls, tbuf_cache_hits, lmem_reads);
+        "tcu: uops=%" PRIu64 ", busy_cycles=%" PRIu64 " (%.1f%%), utilization=%.1f%%, tbuf_stalls=%" PRIu64 ", tbuf_cache_hits=%" PRIu64 ", lmem_reads=%" PRIu64,
+        uops, busy, busy_pct, util, tbuf_stalls, tbuf_cache_hits, lmem_reads);
       tot_tbuf_stalls  += tbuf_stalls;
       tot_tbuf_cache_hits += tbuf_cache_hits;
       tot_lmem_reads   += lmem_reads;
+      tot_uops   += uops;
+      tot_busy   += busy;
+      tot_cycles += cycles;
     }
+    double tot_util = 100.0 * safe_div((double)tot_uops, (double)(tot_cycles * issue_width));
+    double tot_busy_pct = 100.0 * safe_div((double)tot_busy, (double)tot_cycles);
     perf_print(stream,
-      "tcu: total_tbuf_stalls=%" PRIu64 ", total_tbuf_cache_hits=%" PRIu64 ", total_lmem_reads=%" PRIu64,
-      tot_tbuf_stalls, tot_tbuf_cache_hits, tot_lmem_reads);
+      "tcu: total_uops=%" PRIu64 ", busy=%.1f%%, utilization=%.1f%% (blocks/core=%" PRIu64 "), total_tbuf_stalls=%" PRIu64 ", total_tbuf_cache_hits=%" PRIu64 ", total_lmem_reads=%" PRIu64,
+      tot_uops, tot_busy_pct, tot_util, issue_width, tot_tbuf_stalls, tot_tbuf_cache_hits, tot_lmem_reads);
+    if (tot_brick_slots != 0) {
+      // Only a VPTCU datapath reports brick counters.
+      double brick_util = 100.0 * safe_div((double)tot_brick_ops, (double)tot_brick_slots);
+      perf_print(stream,
+        "vptcu: brick_ops=%" PRIu64 ", brick_slots=%" PRIu64 ", brick_utilization=%.1f%%, pass_stalls=%" PRIu64,
+        tot_brick_ops, tot_brick_slots, brick_util, tot_vptcu_stalls);
+    }
   } break;
 
   case VX_DCR_MPM_CLASS_TEX: {

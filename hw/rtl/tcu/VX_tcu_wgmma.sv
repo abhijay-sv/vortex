@@ -186,6 +186,8 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     end
     assign tcu_perf.wgmma_instrs = wgmma_instrs_ctr_r;
     assign tcu_perf.wgmma_stalls = wgmma_stalls_ctr_r;
+    assign tcu_perf.uops         = '0;
+    assign tcu_perf.busy_cycles  = '0;
 `endif
 
 endmodule

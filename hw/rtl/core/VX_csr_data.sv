@@ -388,6 +388,8 @@ import VX_fpu_pkg::*;
                         `CSR_READ_64(`VX_CSR_MPM_TCU_TBUF_STALLS,      read_data_ro_w, pipeline_perf.tcu.tbuf_stalls);
                         `CSR_READ_64(`VX_CSR_MPM_TCU_TBUF_CACHE_HITS, read_data_ro_w, pipeline_perf.tcu.tbuf_cache_hits);
                         `CSR_READ_64(`VX_CSR_MPM_TCU_LMEM_READS,     read_data_ro_w, pipeline_perf.tcu.lmem_reads);
+                        `CSR_READ_64(`VX_CSR_MPM_TCU_UOPS,           read_data_ro_w, pipeline_perf.tcu.uops);
+                        `CSR_READ_64(`VX_CSR_MPM_TCU_BUSY,           read_data_ro_w, pipeline_perf.tcu.busy_cycles);
                         default:;
                         endcase
                     end
